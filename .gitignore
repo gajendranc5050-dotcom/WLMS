@@ -4,6 +4,8 @@ node_modules/
 # Build output
 dist/
 dist-ssr/
+android/
+*.apk
 
 # Logs
 npm-debug.log*
