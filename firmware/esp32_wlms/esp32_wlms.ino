@@ -1,11 +1,11 @@
 /*
  * WLMS v1.0 — Smart Water Level Monitoring & Motor Control System
- * ESP32 Firmware (Wi-Fi HTTP REST API + BLE GATT Server)
+ * ESP32 Firmware (Wi-Fi HTTP REST API + BLE GATT Server + Physical Panel Controls)
  *
- * Compatible with the WLMS Vite + React SCADA Dashboard
+ * Compatible with the WLMS Vite + React SCADA Dashboard & Android APK
  *
  * Libraries required (Arduino IDE Library Manager):
- *   - ArduinoJson (v6 or v7) by Benoit Blanchon
+ *   - ArduinoJson (v7.x) by Benoit Blanchon
  *   - Built-in ESP32 libraries: WiFi, WebServer, BLEDevice, BLEServer, BLEUtils, BLE2902
  */
 
@@ -31,22 +31,28 @@ const char* WIFI_PASS = "12345678";         // Min 8 chars for AP mode
 
 // ===================== 3. PINOUT DEFINITIONS =====================
 // Overhead Tank Ultrasonic (JSN-SR04T / HC-SR04)
-const int PIN_OH_TRIG   = 13;
-const int PIN_OH_ECHO   = 12; // Use 5V -> 3.3V resistor divider on ECHO
+const int PIN_OH_TRIG     = 13;
+const int PIN_OH_ECHO     = 12; // Use 5V -> 3.3V resistor divider (1k + 2k to GND)
 
 // Sump Tank Ultrasonic (JSN-SR04T / HC-SR04)
-const int PIN_SUMP_TRIG = 14;
-const int PIN_SUMP_ECHO = 27; // Use 5V -> 3.3V resistor divider on ECHO
+const int PIN_SUMP_TRIG   = 14;
+const int PIN_SUMP_ECHO   = 27; // Use 5V -> 3.3V resistor divider (1k + 2k to GND)
 
 // Analog Sensors (ADC1 pins — safe when Wi-Fi is active)
-const int PIN_VOLTAGE   = 34; // ZMPT101B AC Voltage sensor
-const int PIN_CURRENT   = 35; // ACS712 / SCT-013 Motor Current sensor
+const int PIN_VOLTAGE     = 34; // ZMPT101B AC Voltage sensor
+const int PIN_CURRENT     = 35; // ACS712 / SCT-013 Motor Current sensor
 
-// Outputs & Local Controls
-const int PIN_RELAY     = 26; // Relay module IN (drives 230V pump contactor)
-const int PIN_LED_MOTOR = 25; // Green LED: Motor ON
-const int PIN_LED_TRIP  = 33; // Red LED: Trip / Fault
-const int PIN_BTN_RESET = 32; // Push button to GND (INPUT_PULLUP) for Trip Reset
+// Outputs & Local Panel LEDs
+const int PIN_RELAY       = 26; // Relay module IN (drives 230V pump contactor)
+const int PIN_LED_MOTOR   = 25; // Green LED: Motor ON
+const int PIN_LED_TRIP    = 33; // Red LED: Trip / Fault
+const int PIN_LED_MANUAL  = 21; // Yellow LED: ON = Manual Mode, OFF = Auto Mode
+
+// Physical Control Panel Switches (All wired between GPIO and GND, INPUT_PULLUP)
+const int PIN_BTN_RESET   = 32; // Pushbutton: Clear Trip / Fault
+const int PIN_SW_MODE     = 18; // Toggle Switch: CLOSED (LOW) = Manual, OPEN (HIGH) = Auto
+const int PIN_BTN_START   = 19; // Green Pushbutton: Manual Motor START
+const int PIN_BTN_STOP    = 23; // Red Pushbutton: Manual Motor STOP / Emergency Stop
 
 // Set true if your relay module turns ON with LOW signal (common optocoupler relays)
 const bool RELAY_ACTIVE_LOW = false;
@@ -86,8 +92,10 @@ bool overloadFlag = false;
 bool manualMode   = false;
 String tripReason = "";
 
+int lastModeSwitchReading = HIGH;
 unsigned long lastSampleMs = 0;
 unsigned long lastBleNotifyMs = 0;
+unsigned long lastButtonMs = 0;
 
 // ===================== HARDWARE HELPERS =====================
 void setRelayOutput(bool on) {
@@ -95,6 +103,11 @@ void setRelayOutput(bool on) {
   int level = RELAY_ACTIVE_LOW ? (on ? LOW : HIGH) : (on ? HIGH : LOW);
   digitalWrite(PIN_RELAY, level);
   digitalWrite(PIN_LED_MOTOR, on ? HIGH : LOW);
+}
+
+void setManualMode(bool isManual) {
+  manualMode = isManual;
+  digitalWrite(PIN_LED_MANUAL, isManual ? HIGH : LOW);
 }
 
 void triggerTrip(const String& reason) {
@@ -113,6 +126,33 @@ void clearTrip() {
   Serial.println("[RESET] Trip cleared");
 }
 
+void tryStartMotor(const char* source) {
+  if (tripActive) {
+    Serial.println(String("[") + source + "] Blocked: Trip active");
+    return;
+  }
+  if (!powerOn) {
+    Serial.println(String("[") + source + "] Blocked: No AC power");
+    return;
+  }
+  // Sump Dry-Run safety protection applies in BOTH Auto and Manual modes
+  if (sumpLevel < SUMP_DRY_PCT) {
+    triggerTrip("SUMP LOW / DRY-RUN TRIP (<25%)");
+    return;
+  }
+  setRelayOutput(true);
+  Serial.println(String("[") + source + "] Motor STARTED");
+}
+
+void stopMotor(const char* source) {
+  setRelayOutput(false);
+  // If stopped manually while Overhead is low in Auto mode, latch Manual mode so Auto doesn't immediately restart it
+  if (!manualMode && overheadLevel <= OVERHEAD_LOW_PCT) {
+    setManualMode(true);
+  }
+  Serial.println(String("[") + source + "] Motor STOPPED");
+}
+
 float readTankPercent(int trigPin, int echoPin, float emptyCm, float fullCm) {
   digitalWrite(trigPin, LOW);
   delayMicroseconds(2);
@@ -121,7 +161,7 @@ float readTankPercent(int trigPin, int echoPin, float emptyCm, float fullCm) {
   digitalWrite(trigPin, LOW);
 
   long duration = pulseIn(echoPin, HIGH, 30000); // 30ms timeout (~5m)
-  if (duration == 0) return -1.0; // Echo timeout
+  if (duration == 0) return -1.0;
 
   float distCm = (duration * 0.0343f) / 2.0f;
   float pct = ((emptyCm - distCm) / (emptyCm - fullCm)) * 100.0f;
@@ -180,22 +220,55 @@ void processCommandJson(const String& body) {
   Serial.println("[CMD] Received: " + cmd);
 
   if (cmd == "MOTOR_ON") {
-    if (tripActive || !powerOn) return;
-    if (sumpLevel < SUMP_DRY_PCT) {
-      triggerTrip("SUMP LOW / DRY-RUN TRIP (<25%)");
-      return;
-    }
-    setRelayOutput(true);
+    tryStartMotor("APP");
   } else if (cmd == "MOTOR_OFF") {
-    setRelayOutput(false);
-    // Latch Manual Override if stopped while Overhead tank is low in Auto mode
-    if (!manualMode && overheadLevel <= OVERHEAD_LOW_PCT) {
-      manualMode = true;
-    }
+    stopMotor("APP");
   } else if (cmd == "RESET_TRIP") {
     clearTrip();
   } else if (cmd == "SET_MANUAL") {
-    manualMode = doc["manualMode"] | false;
+    bool reqManual = doc["manualMode"] | false;
+    setManualMode(reqManual);
+  }
+}
+
+// ===================== PHYSICAL PANEL SWITCH HANDLER =====================
+void handlePhysicalSwitches() {
+  unsigned long now = millis();
+
+  // 1. Auto / Manual Selector Toggle Switch (GPIO 18) — responds whenever flipped
+  int modeReading = digitalRead(PIN_SW_MODE);
+  if (modeReading != lastModeSwitchReading && (now - lastButtonMs > 120)) {
+    lastButtonMs = now;
+    lastModeSwitchReading = modeReading;
+    bool switchManual = (modeReading == LOW);
+    setManualMode(switchManual);
+    Serial.println(switchManual ? "[PANEL] Switched to MANUAL Mode" : "[PANEL] Switched to AUTO Mode");
+  }
+
+  // 2. Trip Reset Pushbutton (GPIO 32)
+  if (digitalRead(PIN_BTN_RESET) == LOW && tripActive && (now - lastButtonMs > 250)) {
+    lastButtonMs = now;
+    clearTrip();
+  }
+
+  // 3. Red STOP Pushbutton (GPIO 23) — stops motor anytime (switches to Manual if pressed during Auto fill)
+  if (digitalRead(PIN_BTN_STOP) == LOW && (now - lastButtonMs > 250)) {
+    lastButtonMs = now;
+    if (motorRunning) {
+      stopMotor("PANEL_STOP");
+    }
+  }
+
+  // 4. Green START Pushbutton (GPIO 19) — starts motor manually when in Manual Mode
+  if (digitalRead(PIN_BTN_START) == LOW && (now - lastButtonMs > 250)) {
+    lastButtonMs = now;
+    if (manualMode) {
+      tryStartMotor("PANEL_START");
+    } else {
+      // If pressed in Auto mode, switch to Manual Mode and start motor
+      setManualMode(true);
+      tryStartMotor("PANEL_START");
+    }
   }
 }
 
@@ -252,9 +325,19 @@ void setup() {
   pinMode(PIN_RELAY, OUTPUT);
   pinMode(PIN_LED_MOTOR, OUTPUT);
   pinMode(PIN_LED_TRIP, OUTPUT);
+  pinMode(PIN_LED_MANUAL, OUTPUT);
+
   pinMode(PIN_BTN_RESET, INPUT_PULLUP);
+  pinMode(PIN_SW_MODE, INPUT_PULLUP);
+  pinMode(PIN_BTN_START, INPUT_PULLUP);
+  pinMode(PIN_BTN_STOP, INPUT_PULLUP);
+
   setRelayOutput(false);
   digitalWrite(PIN_LED_TRIP, LOW);
+
+  // Sync initial Auto/Manual mode from physical selector switch on boot
+  lastModeSwitchReading = digitalRead(PIN_SW_MODE);
+  setManualMode(lastModeSwitchReading == LOW);
 
   // Start Wi-Fi
   if (USE_AP_MODE) {
@@ -303,16 +386,12 @@ void setup() {
   pAdvertising->addServiceUUID(SERVICE_UUID);
   pAdvertising->setScanResponse(true);
   BLEDevice::startAdvertising();
-  Serial.println("WLMS ESP32 Ready (Wi-Fi + BLE)");
+  Serial.println("WLMS ESP32 Ready (Wi-Fi + BLE + Physical Panel Controls)");
 }
 
 void loop() {
   server.handleClient();
-
-  if (digitalRead(PIN_BTN_RESET) == LOW && tripActive) {
-    clearTrip();
-    delay(250);
-  }
+  handlePhysicalSwitches();
 
   unsigned long now = millis();
   if (now - lastSampleMs >= 1000) {
