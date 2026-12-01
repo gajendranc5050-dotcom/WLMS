@@ -4,18 +4,14 @@
  *
  * Compatible with the WLMS Vite + React SCADA Dashboard & Android APK
  *
- * Libraries required (Arduino IDE Library Manager):
- *   - ArduinoJson (v7.x) by Benoit Blanchon
- *   - Built-in ESP32 libraries: WiFi, WebServer, BLEDevice, BLEServer, BLEUtils, BLE2902
+ * Libraries required:
+ *   - Built-in ESP32 Arduino Core 4.0+ libraries ONLY (WiFi, WebServer, BLE)
+ *   - No external libraries required!
  */
 
 #include <WiFi.h>
 #include <WebServer.h>
-#include <BLEDevice.h>
-#include <BLEServer.h>
-#include <BLEUtils.h>
-#include <BLE2902.h>
-#include <ArduinoJson.h>
+#include <BLE.h>
 
 // ===================== 1. WI-FI CONFIGURATION =====================
 // Choose STA (connect to your router) or AP (ESP32 creates hotspot 192.168.4.1)
@@ -77,7 +73,11 @@ const float CURRENT_CAL = 0.0264;         // Tune for ACS712 20A/30A or SCT-013
 
 // ===================== 5. GLOBAL STATE =====================
 WebServer server(80);
-BLECharacteristic* pTelemetryChar = nullptr;
+static const BLEUUID SVC_UUID(SERVICE_UUID);
+static const BLEUUID TELEMETRY_UUID(TELEMETRY_CHAR_UUID);
+static const BLEUUID COMMAND_UUID(COMMAND_CHAR_UUID);
+BLECharacteristic telemetryChr;
+BLECharacteristic commandChr;
 bool bleClientConnected = false;
 
 float overheadLevel = 50.0;
@@ -190,44 +190,42 @@ float readRmsAdc(int pin, int samples = 200) {
 }
 
 String buildTelemetryJson() {
-  JsonDocument doc;
-  doc["overheadLevel"] = round(overheadLevel * 10.0f) / 10.0f;
-  doc["sumpLevel"]     = round(sumpLevel * 10.0f) / 10.0f;
-  doc["voltage"]       = round(acVoltage * 10.0f) / 10.0f;
-  doc["current"]       = round(motorCurrent * 100.0f) / 100.0f;
-  doc["motorRunning"]  = motorRunning;
-  doc["powerOn"]       = powerOn;
-  doc["trip"]          = tripActive;
-  doc["tripReason"]    = tripReason;
-  doc["overload"]      = overloadFlag;
-  doc["manualMode"]    = manualMode;
-  doc["timestamp"]     = millis();
+  String safeReason = tripReason;
+  safeReason.replace("\\", "\\\\");
+  safeReason.replace("\"", "\\\"");
 
-  String out;
-  serializeJson(doc, out);
+  String out = "{";
+  out += "\"overheadLevel\":" + String(overheadLevel, 1) + ",";
+  out += "\"sumpLevel\":" + String(sumpLevel, 1) + ",";
+  out += "\"voltage\":" + String(acVoltage, 1) + ",";
+  out += "\"current\":" + String(motorCurrent, 2) + ",";
+  out += "\"motorRunning\":" + String(motorRunning ? "true" : "false") + ",";
+  out += "\"powerOn\":" + String(powerOn ? "true" : "false") + ",";
+  out += "\"trip\":" + String(tripActive ? "true" : "false") + ",";
+  out += "\"tripReason\":\"" + safeReason + "\",";
+  out += "\"overload\":" + String(overloadFlag ? "true" : "false") + ",";
+  out += "\"manualMode\":" + String(manualMode ? "true" : "false") + ",";
+  out += "\"timestamp\":" + String(millis());
+  out += "}";
   return out;
 }
 
 void processCommandJson(const String& body) {
-  JsonDocument doc;
-  DeserializationError err = deserializeJson(doc, body);
-  if (err) {
-    Serial.println("[CMD] Invalid JSON");
-    return;
-  }
-
-  String cmd = doc["command"] | "";
-  Serial.println("[CMD] Received: " + cmd);
-
-  if (cmd == "MOTOR_ON") {
+  if (body.indexOf("\"MOTOR_ON\"") >= 0) {
+    Serial.println("[CMD] Received: MOTOR_ON");
     tryStartMotor("APP");
-  } else if (cmd == "MOTOR_OFF") {
+  } else if (body.indexOf("\"MOTOR_OFF\"") >= 0) {
+    Serial.println("[CMD] Received: MOTOR_OFF");
     stopMotor("APP");
-  } else if (cmd == "RESET_TRIP") {
+  } else if (body.indexOf("\"RESET_TRIP\"") >= 0) {
+    Serial.println("[CMD] Received: RESET_TRIP");
     clearTrip();
-  } else if (cmd == "SET_MANUAL") {
-    bool reqManual = doc["manualMode"] | false;
+  } else if (body.indexOf("\"SET_MANUAL\"") >= 0) {
+    bool reqManual = (body.indexOf("\"manualMode\":true") >= 0 || body.indexOf("\"manualMode\": true") >= 0);
+    Serial.println(String("[CMD] Received: SET_MANUAL -> ") + (reqManual ? "MANUAL" : "AUTO"));
     setManualMode(reqManual);
+  } else {
+    Serial.println("[CMD] Unrecognized payload: " + body);
   }
 }
 
@@ -271,22 +269,6 @@ void handlePhysicalSwitches() {
     }
   }
 }
-
-// ===================== BLE CALLBACKS =====================
-class ServerCallbacks : public BLEServerCallbacks {
-  void onConnect(BLEServer* pServer) override { bleClientConnected = true; }
-  void onDisconnect(BLEServer* pServer) override {
-    bleClientConnected = false;
-    pServer->getAdvertising()->start();
-  }
-};
-
-class CommandCallbacks : public BLECharacteristicCallbacks {
-  void onWrite(BLECharacteristic* pChar) override {
-    String rx = pChar->getValue().c_str();
-    if (rx.length() > 0) processCommandJson(rx);
-  }
-};
 
 // ===================== WI-FI HTTP HANDLERS =====================
 void sendCorsHeaders() {
@@ -363,30 +345,45 @@ void setup() {
   server.on("/api/control", HTTP_OPTIONS, handleOptions);
   server.begin();
 
-  // Start BLE GATT Server
-  BLEDevice::init(BLE_DEVICE_NAME);
-  BLEServer* pServer = BLEDevice::createServer();
-  pServer->setCallbacks(new ServerCallbacks());
-  BLEService* pService = pServer->createService(SERVICE_UUID);
+  // Start BLE GATT Server (ESP32 Arduino Core 4.0+ unified BLE API)
+  if (!BLE.begin(BLE_DEVICE_NAME)) {
+    Serial.println("[BLE] Initialization failed!");
+  } else {
+    BLEServer bleServer = BLE.createServer();
+    bleServer.onConnect([](BLEServer s, const BLEConnInfo &conn) {
+      bleClientConnected = true;
+      Serial.println("[BLE] Client connected");
+    });
+    bleServer.onDisconnect([](BLEServer s, const BLEConnInfo &conn, uint8_t reason) {
+      bleClientConnected = false;
+      Serial.println("[BLE] Client disconnected, restarting advertising");
+      BLE.startAdvertising();
+    });
 
-  pTelemetryChar = pService->createCharacteristic(
-    TELEMETRY_CHAR_UUID,
-    BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY
-  );
-  pTelemetryChar->addDescriptor(new BLE2902());
+    BLEService bleSvc = bleServer.createService(SVC_UUID);
+    telemetryChr = bleSvc.createCharacteristic(
+      TELEMETRY_UUID,
+      BLEProperty::Read | BLEProperty::Notify,
+      BLEPermission::ReadOpen
+    );
+    telemetryChr.setValue(buildTelemetryJson());
 
-  BLECharacteristic* pCommandChar = pService->createCharacteristic(
-    COMMAND_CHAR_UUID,
-    BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR
-  );
-  pCommandChar->setCallbacks(new CommandCallbacks());
+    commandChr = bleSvc.createCharacteristic(
+      COMMAND_UUID,
+      BLEProperty::Write | BLEProperty::WriteNR,
+      BLEPermission::WriteOpen
+    );
+    commandChr.onWrite([](BLECharacteristic &c, const BLEConnInfo &conn) {
+      String rx = c.getStringValue();
+      if (rx.length() > 0) processCommandJson(rx);
+    });
 
-  pService->start();
-  BLEAdvertising* pAdvertising = BLEDevice::getAdvertising();
-  pAdvertising->addServiceUUID(SERVICE_UUID);
-  pAdvertising->setScanResponse(true);
-  BLEDevice::startAdvertising();
-  Serial.println("WLMS ESP32 Ready (Wi-Fi + BLE + Physical Panel Controls)");
+    bleServer.start();
+    BLEAdvertising adv = BLE.getAdvertising();
+    adv.addServiceUUID(SVC_UUID);
+    adv.start();
+    Serial.println("WLMS ESP32 Ready (Wi-Fi + BLE + Physical Panel Controls)");
+  }
 }
 
 void loop() {
@@ -435,11 +432,13 @@ void loop() {
     }
   }
 
-  // Push BLE notifications every 1.5s when connected
-  if (bleClientConnected && (now - lastBleNotifyMs >= 1500)) {
+  // Push BLE notifications every 1.5s when subscribed
+  if (telemetryChr && (now - lastBleNotifyMs >= 1500)) {
     lastBleNotifyMs = now;
     String json = buildTelemetryJson();
-    pTelemetryChar->setValue(json.c_str());
-    pTelemetryChar->notify();
+    telemetryChr.setValue(json);
+    if (bleClientConnected && telemetryChr.getSubscribedCount() > 0) {
+      telemetryChr.notify();
+    }
   }
 }
