@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WLMS v1.0 — Interactive SCADA Demo</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    @keyframes waveSlide {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-50%); }
+    }
+    @keyframes waveSlideReverse {
+      0% { transform: translateX(-50%); }
+      100% { transform: translateX(0); }
+    }
+    @keyframes pipeFlow {
+      0% { stroke-dashoffset: 24; }
+      100% { stroke-dashoffset: 0; }
+    }
+    @keyframes bubbleRise {
+      0% { transform: translateY(0) scale(0.8); opacity: 0; }
+      20% { opacity: 0.75; }
+      100% { transform: translateY(-65px) scale(1.1); opacity: 0; }
+    }
+    .wave-slow { animation: waveSlide 5.2s linear infinite; }
+    .wave-fast { animation: waveSlideReverse 3.4s linear infinite; }
+    .pipe-flow { stroke-dasharray: 6 6; animation: pipeFlow 0.6s linear infinite; }
+    .bubble-1 { animation: bubbleRise 2.3s ease-in infinite; }
+    .bubble-2 { animation: bubbleRise 3.0s ease-in 0.8s infinite; }
+    .bubble-3 { animation: bubbleRise 2.6s ease-in 1.4s infinite; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-4">
+  <div class="mx-auto max-w-7xl space-y-4">
+    <!-- SCADA Header -->
+    <header class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] px-4 py-3">
+      <div class="flex items-center gap-3">
+        <div class="flex h-10 w-10 items-center justify-center rounded-lg border border-sky-500/40 bg-sky-500/10">
+          <svg viewBox="0 0 36 36" class="h-7 w-7" aria-hidden="true">
+            <path d="M18 4C18 4 9 14.2 9 20.5C9 25.47 13.03 29.5 18 29.5C22.97 29.5 27 25.47 27 20.5C27 14.2 18 4 18 4Z"
+                  fill="rgba(14,165,233,0.22)" stroke="#38bdf8" stroke-width="2" />
+            <path d="M11.5 21.5C13.5 19.8 15.8 19.8 18 21.5C20.2 23.2 22.5 23.2 24.5 21.5"
+                  fill="none" stroke="#22c55e" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="text-base font-bold tracking-wide">WLMS</span>
+            <span class="rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 font-mono text-xs font-semibold text-sky-400">v1.0 SCADA</span>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)]">Smart Water Level Monitoring &amp; Motor Control System</p>
+        </div>
+      </div>
+
+      <!-- Connectivity Selector + Demo Toggle -->
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="flex items-center rounded-lg border border-[var(--border)] bg-[var(--background)] p-1 text-xs">
+          <button id="mode-wifi" type="button" class="rounded-md px-2.5 py-1 font-medium transition">Wi-Fi Mode</button>
+          <button id="mode-ble" type="button" class="rounded-md px-2.5 py-1 font-medium transition">Bluetooth Mode</button>
+          <button id="mode-off" type="button" class="rounded-md px-2.5 py-1 font-medium transition">Disconnected</button>
+        </div>
+        <button id="btn-demo-toggle" type="button"
+          class="rounded-lg border border-amber-500/50 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-400 transition hover:bg-amber-500/25">
+          Demo Mode: ON
+        </button>
+      </div>
+
+      <!-- Status & Clock -->
+      <div class="flex items-center gap-3 text-xs font-mono">
+        <div id="conn-pill" class="flex items-center gap-2 rounded-full border border-amber-500/40 bg-amber-500/10 px-3 py-1 font-semibold text-amber-400">
+          <span id="conn-dot" class="h-2.5 w-2.5 rounded-full bg-amber-400"></span>
+          <span id="conn-label">DEMO SIMULATION</span>
+        </div>
+        <div class="text-right leading-tight">
+          <div id="clock-time" class="font-semibold tabular-nums">--:--:--</div>
+          <div id="last-rx" class="text-[var(--muted-foreground)]">RX: --:--:--</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Mode Banner -->
+    <div id="mode-banner" class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-xs text-amber-300">
+      <span><strong>DEMO SIMULATION MODE:</strong> Interactive water pump &amp; electrical simulation active. Hardware readings stay blank when Disconnected with Demo OFF.</span>
+      <span id="sim-hint" class="font-mono text-xs">Click START MOTOR below to pump water!</span>
+    </div>
+
+    <!-- Main SCADA Grid -->
+    <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <!-- Tanks + Hydraulic Pipe (5 cols) -->
+      <div class="flex flex-col gap-3 lg:col-span-5">
+        <div class="grid flex-1 grid-cols-1 gap-4 sm:grid-cols-2">
+          <!-- Overhead Tank -->
+          <section class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <h2 class="text-sm font-semibold uppercase tracking-wide">Overhead Tank</h2>
+                <p class="text-xs text-[var(--muted-foreground)]">Roof Storage</p>
+              </div>
+              <span id="oh-badge" class="rounded border px-2 py-0.5 font-mono text-xs font-bold">MEDIUM</span>
+            </div>
+
+            <div class="my-3 flex items-center justify-around gap-2">
+              <svg viewBox="0 0 180 210" class="w-36 shrink-0">
+                <defs>
+                  <clipPath id="oh-clip">
+                    <rect x="26" y="26" width="128" height="162" rx="12" />
+                  </clipPath>
+                  <linearGradient id="oh-grad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.92" />
+                    <stop offset="100%" stop-color="#0369a1" stop-opacity="0.98" />
+                  </linearGradient>
+                </defs>
+                <rect x="64" y="8" width="52" height="12" rx="3" fill="#1e293b" stroke="#334155" stroke-width="1.5" />
+                <rect x="26" y="26" width="128" height="162" rx="12" fill="#070d18" />
+                <g clip-path="url(#oh-clip)">
+                  <g id="oh-water-group" style="transform: translateY(110px); transition: transform 0.6s ease;">
+                    <g class="wave-fast" opacity="0.55">
+                      <path d="M0 0 Q32 -7 64 0 T128 0 T192 0 T256 0 T320 0 L320 200 L0 200 Z" fill="#0ea5e9" />
+                    </g>
+                    <g class="wave-slow">
+                      <path d="M0 2 Q32 9 64 2 T128 2 T192 2 T256 2 T320 2 L320 200 L0 200 Z" fill="url(#oh-grad)" />
+                    </g>
+                    <g id="oh-bubbles" fill="#bae6fd" class="hidden">
+                      <circle cx="62" cy="58" r="2.5" class="bubble-1" />
+                      <circle cx="94" cy="70" r="2" class="bubble-2" />
+                      <circle cx="118" cy="64" r="3" class="bubble-3" />
+                    </g>
+                  </g>
+                  <line x1="26" y1="34" x2="154" y2="34" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.7" />
+                </g>
+                <rect id="oh-border" x="26" y="26" width="128" height="162" rx="12" fill="none" stroke="#334155" stroke-width="2" />
+                <rect x="20" y="190" width="140" height="10" rx="3" fill="#1e293b" stroke="#334155" stroke-width="1.5" />
+              </svg>
+
+              <div class="text-right">
+                <div class="text-xs font-semibold uppercase text-[var(--muted-foreground)]">Level</div>
+                <div id="oh-pct" class="mt-1 font-mono text-3xl font-bold tabular-nums text-sky-400">46%</div>
+                <div id="oh-sim-tag" class="mt-1 inline-block rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-xs text-amber-400">SIM</div>
+              </div>
+            </div>
+
+            <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div id="oh-bar" class="h-full bg-sky-400 transition-all duration-500" style="width: 46%"></div>
+            </div>
+          </section>
+
+          <!-- Sump Tank -->
+          <section class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <h2 class="text-sm font-semibold uppercase tracking-wide">Sump Tank</h2>
+                <p class="text-xs text-[var(--muted-foreground)]">Intake Reservoir</p>
+              </div>
+              <span id="sump-badge" class="rounded border px-2 py-0.5 font-mono text-xs font-bold">MEDIUM</span>
+            </div>
+
+            <div class="my-3 flex items-center justify-around gap-2">
+              <svg viewBox="0 0 180 210" class="w-36 shrink-0">
+                <defs>
+                  <clipPath id="sump-clip">
+                    <rect x="26" y="26" width="128" height="162" rx="12" />
+                  </clipPath>
+                  <linearGradient id="sump-grad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.92" />
+                    <stop offset="100%" stop-color="#0369a1" stop-opacity="0.98" />
+                  </linearGradient>
+                </defs>
+                <rect x="64" y="8" width="52" height="12" rx="3" fill="#1e293b" stroke="#334155" stroke-width="1.5" />
+                <rect x="26" y="26" width="128" height="162" rx="12" fill="#070d18" />
+                <g clip-path="url(#sump-clip)">
+                  <g id="sump-water-group" style="transform: translateY(68px); transition: transform 0.6s ease;">
+                    <g class="wave-fast" opacity="0.55">
+                      <path d="M0 0 Q32 -7 64 0 T128 0 T192 0 T256 0 T320 0 L320 200 L0 200 Z" fill="#0ea5e9" />
+                    </g>
+                    <g class="wave-slow">
+                      <path d="M0 2 Q32 9 64 2 T128 2 T192 2 T256 2 T320 2 L320 200 L0 200 Z" fill="url(#sump-grad)" />
+                    </g>
+                  </g>
+                  <line x1="26" y1="147.5" x2="154" y2="147.5" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.7" />
+                </g>
+                <rect id="sump-border" x="26" y="26" width="128" height="162" rx="12" fill="none" stroke="#334155" stroke-width="2" />
+                <rect x="20" y="190" width="140" height="10" rx="3" fill="#1e293b" stroke="#334155" stroke-width="1.5" />
+              </svg>
+
+              <div class="text-right">
+                <div class="text-xs font-semibold uppercase text-[var(--muted-foreground)]">Level</div>
+                <div id="sump-pct" class="mt-1 font-mono text-3xl font-bold tabular-nums text-sky-400">74%</div>
+                <div id="sump-sim-tag" class="mt-1 inline-block rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-xs text-amber-400">SIM</div>
+              </div>
+            </div>
+
+            <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div id="sump-bar" class="h-full bg-sky-400 transition-all duration-500" style="width: 74%"></div>
+            </div>
+          </section>
+        </div>
+
+        <!-- Hydraulic Flow Strip -->
+        <div class="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] px-4 py-2.5 font-mono text-xs">
+          <span>SUMP INTAKE</span>
+          <div class="mx-3 flex flex-1 items-center gap-2">
+            <svg viewBox="0 0 100 12" class="h-3 w-full" preserveAspectRatio="none">
+              <line x1="0" y1="6" x2="100" y2="6" stroke="#1e293b" stroke-width="4" />
+              <line id="pipe-line-1" x1="0" y1="6" x2="100" y2="6" stroke="#38bdf8" stroke-width="3" class="hidden pipe-flow" />
+            </svg>
+            <span id="flow-badge" class="shrink-0 rounded border border-[var(--border)] px-2 py-0.5 font-bold">FLOW IDLE</span>
+            <svg viewBox="0 0 100 12" class="h-3 w-full" preserveAspectRatio="none">
+              <line x1="0" y1="6" x2="100" y2="6" stroke="#1e293b" stroke-width="4" />
+              <line id="pipe-line-2" x1="0" y1="6" x2="100" y2="6" stroke="#38bdf8" stroke-width="3" class="hidden pipe-flow" />
+            </svg>
+          </div>
+          <span>OVERHEAD</span>
+        </div>
+      </div>
+
+      <!-- Motor Control Panel (4 cols) -->
+      <section class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 lg:col-span-4">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-sm font-semibold uppercase tracking-wide">Motor Control &amp; Status</h2>
+          <span id="motor-op-badge" class="rounded border border-sky-500/40 bg-sky-500/10 px-2.5 py-0.5 font-mono text-xs font-bold text-sky-400">STOPPED</span>
+        </div>
+
+        <!-- 3 Status LEDs -->
+        <div class="mt-3 grid grid-cols-3 gap-2 text-xs">
+          <div class="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-2">
+            <span id="led-motor" class="h-3 w-3 shrink-0 rounded-full bg-slate-600"></span>
+            <div>
+              <div class="font-semibold">MOTOR</div>
+              <div id="led-motor-txt" class="font-mono text-[var(--muted-foreground)]">OFF</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-2">
+            <span id="led-power" class="h-3 w-3 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_8px_#10b981]"></span>
+            <div>
+              <div class="font-semibold">POWER</div>
+              <div id="led-power-txt" class="font-mono text-[var(--muted-foreground)]">ON</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-2">
+            <span id="led-trip" class="h-3 w-3 shrink-0 rounded-full bg-slate-600"></span>
+            <div>
+              <div class="font-semibold">TRIP</div>
+              <div id="led-trip-txt" class="font-mono text-[var(--muted-foreground)]">CLEAR</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Active Trip Banner -->
+        <div id="trip-banner" class="mt-3 hidden items-center justify-between gap-2 rounded-lg border border-red-500/50 bg-red-500/15 px-3 py-2 text-xs text-red-300">
+          <div>
+            <div class="font-bold">TRIP ACTIVE</div>
+            <div id="trip-reason" class="font-mono text-xs">Fault detected</div>
+          </div>
+          <button id="btn-reset-trip" type="button" class="rounded border border-red-400/60 bg-red-500/25 px-2.5 py-1 font-semibold hover:bg-red-500/40">Reset Trip</button>
+        </div>
+
+        <!-- Motor Switch + Start/Stop -->
+        <div class="mt-3 rounded-lg border border-[var(--border)] bg-[var(--background)] p-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <div class="text-xs font-semibold uppercase">Pump Motor Switch</div>
+              <div id="motor-subtext" class="text-xs text-[var(--muted-foreground)]">Ready to start</div>
+            </div>
+            <button id="btn-motor-switch" type="button" class="rounded-full border border-[var(--border)] bg-slate-800 px-4 py-1.5 font-mono text-xs font-bold text-slate-200 transition">
+              OFF
+            </button>
+          </div>
+          <div class="mt-3 grid grid-cols-2 gap-2">
+            <button id="btn-start" type="button" class="rounded-lg border border-emerald-500/50 bg-emerald-600/20 py-2 text-xs font-bold text-emerald-400 transition hover:bg-emerald-600/35">
+              START MOTOR
+            </button>
+            <button id="btn-stop" type="button" class="rounded-lg border border-red-500/50 bg-red-600/20 py-2 text-xs font-bold text-red-400 transition hover:bg-red-600/35">
+              STOP MOTOR
+            </button>
+          </div>
+        </div>
+
+        <!-- Manual Control -->
+        <div class="mt-3 flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2.5 text-xs">
+          <div>
+            <div class="font-semibold">Manual Control: <span id="manual-txt" class="font-mono text-sky-400">AUTO INTERLOCK</span></div>
+            <div class="text-[var(--muted-foreground)]">Bypass auto Overhead start/stop (Dry-Run trip active)</div>
+          </div>
+          <button id="btn-manual" type="button" class="rounded border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-mono text-xs font-semibold hover:border-sky-500/50">
+            Enable Manual
+          </button>
+        </div>
+
+        <!-- Demo Sliders & Fault Injection -->
+        <div id="demo-controls" class="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+          <div class="mb-2 flex items-center justify-between font-mono font-bold text-amber-400">
+            <span>DEMO SIMULATION CONTROLS</span>
+            <button id="btn-clear-sim" type="button" class="rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-emerald-400">Clear Faults</button>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="block">
+              <span class="flex justify-between"><span>Overhead</span><span id="lbl-oh" class="font-mono">46%</span></span>
+              <input id="slider-oh" type="range" min="0" max="100" value="46" class="mt-1 w-full accent-sky-400" />
+            </label>
+            <label class="block">
+              <span class="flex justify-between"><span>Sump</span><span id="lbl-sump" class="font-mono">74%</span></span>
+              <input id="slider-sump" type="range" min="0" max="100" value="74" class="mt-1 w-full accent-sky-400" />
+            </label>
+          </div>
+          <div class="mt-2.5 flex flex-wrap gap-1.5 font-mono">
+            <button data-fault="OVERLOAD" type="button" class="fault-btn rounded border border-amber-500/40 bg-[var(--background)] px-2 py-1 text-xs hover:border-red-500/60 hover:text-red-400">Sim Overload</button>
+            <button data-fault="DRY_RUN" type="button" class="fault-btn rounded border border-amber-500/40 bg-[var(--background)] px-2 py-1 text-xs hover:border-red-500/60 hover:text-red-400">Sim Dry-Run</button>
+            <button data-fault="LOW_VOLTAGE" type="button" class="fault-btn rounded border border-amber-500/40 bg-[var(--background)] px-2 py-1 text-xs hover:border-red-500/60 hover:text-red-400">Sim Low Volt</button>
+            <button data-fault="POWER_LOSS" type="button" class="fault-btn rounded border border-amber-500/40 bg-[var(--background)] px-2 py-1 text-xs hover:border-red-500/60 hover:text-red-400">Sim Power Loss</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Electrical Monitoring (3 cols) -->
+      <section class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 lg:col-span-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold uppercase tracking-wide">Electrical Monitor</h2>
+          <span id="supply-badge" class="rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-xs font-bold text-emerald-400">MAINS OK</span>
+        </div>
+
+        <div class="mt-3 space-y-3">
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-3">
+            <div class="flex justify-between text-xs text-[var(--muted-foreground)]">
+              <span class="font-semibold uppercase">AC Voltage</span>
+              <span class="font-mono">195–255V</span>
+            </div>
+            <div class="mt-1 flex items-baseline gap-1">
+              <span id="val-voltage" class="font-mono text-3xl font-bold tabular-nums text-emerald-400">231.2</span>
+              <span class="font-mono text-xs text-[var(--muted-foreground)]">V AC</span>
+            </div>
+            <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div id="bar-voltage" class="h-full bg-emerald-400 transition-all duration-300" style="width: 77%"></div>
+            </div>
+          </div>
+
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-3">
+            <div class="flex justify-between text-xs text-[var(--muted-foreground)]">
+              <span class="font-semibold uppercase">Motor Current</span>
+              <span class="font-mono">TRIP &ge; 8.5A</span>
+            </div>
+            <div class="mt-1 flex items-baseline gap-1">
+              <span id="val-current" class="font-mono text-3xl font-bold tabular-nums text-sky-400">0.00</span>
+              <span class="font-mono text-xs text-[var(--muted-foreground)]">A</span>
+            </div>
+            <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div id="bar-current" class="h-full bg-sky-400 transition-all duration-300" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-2">
+            <div class="text-[var(--muted-foreground)]">Supply</div>
+            <div id="tile-supply" class="mt-0.5 font-mono font-bold text-emerald-400">NOMINAL</div>
+          </div>
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-2">
+            <div class="text-[var(--muted-foreground)]">Overload</div>
+            <div id="tile-overload" class="mt-0.5 font-mono font-bold text-emerald-400">NORMAL</div>
+          </div>
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-2">
+            <div class="text-[var(--muted-foreground)]">Trip</div>
+            <div id="tile-trip" class="mt-0.5 font-mono font-bold text-emerald-400">CLEAR</div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Bottom Row: Connection Settings & Alarm History -->
+    <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 lg:col-span-5">
+        <h2 class="text-sm font-semibold uppercase tracking-wide">ESP32 Connection Parameters</h2>
+        <div class="mt-3 grid grid-cols-2 gap-3 text-xs">
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-3">
+            <div class="font-semibold text-sky-400">Wi-Fi Local Endpoint</div>
+            <div class="mt-1 font-mono text-[var(--muted-foreground)]">http://192.168.4.1/api/status</div>
+            <div class="font-mono text-[var(--muted-foreground)]">ws://192.168.4.1/ws</div>
+          </div>
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-3">
+            <div class="font-semibold text-sky-400">BLE GATT Service</div>
+            <div class="mt-1 truncate font-mono text-[var(--muted-foreground)]">4fafc201-1fb5-459e-8fcc...</div>
+            <div class="font-mono text-[var(--muted-foreground)]">Prefix: WLMS</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 lg:col-span-7">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold uppercase tracking-wide">Fault &amp; Alarm History</h2>
+          <button id="btn-clear-log" type="button" class="rounded border border-[var(--border)] px-2.5 py-1 text-xs hover:border-red-500/40 hover:text-red-400">Clear Log</button>
+        </div>
+        <div id="alarm-list" class="mt-3 max-h-44 space-y-1.5 overflow-y-auto text-xs"></div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      demo: true,
+      mode: 'DISCONNECTED',
+      overhead: 46,
+      sump: 74,
+      voltage: 231.2,
+      current: 0.0,
+      motorRunning: false,
+      powerOn: true,
+      trip: false,
+      tripReason: '',
+      overload: false,
+      manualMode: false,
+      faultInjection: null,
+      alarms: [
+        { code: 'DEMO', msg: 'Interactive Demo Simulation started', sev: 'warning', time: new Date() }
+      ]
+    };
+
+    const el = (id) => document.getElementById(id);
+
+    function logAlarm(code, msg, sev = 'info') {
+      state.alarms.unshift({ code, msg, sev, time: new Date() });
+      if (state.alarms.length > 40) state.alarms.pop();
+      renderAlarms();
+    }
+
+    function renderAlarms() {
+      const list = el('alarm-list');
+      if (!state.alarms.length) {
+        list.innerHTML = '<div class="py-6 text-center text-[var(--muted-foreground)]">No events logged.</div>';
+        return;
+      }
+      const colors = {
+        fault: 'border-l-red-500 bg-red-500/10 text-red-300',
+        warning: 'border-l-amber-400 bg-amber-500/10 text-amber-300',
+        success: 'border-l-emerald-400 bg-emerald-500/10 text-emerald-300',
+        info: 'border-l-sky-400 bg-[var(--background)]'
+      };
+      list.innerHTML = state.alarms.map(a => `
+        <div class="flex items-center justify-between gap-2 rounded border border-[var(--border)] border-l-4 px-2.5 py-1.5 ${colors[a.sev] || colors.info}">
+          <div><span class="font-mono font-bold">[${a.code}]</span> <span class="rounded bg-amber-500/20 px-1 font-mono text-amber-300">SIM</span> ${a.msg}</div>
+          <span class="shrink-0 font-mono text-[var(--muted-foreground)]">${a.time.toLocaleTimeString([], { hour12: false })}</span>
+        </div>
+      `).join('');
+    }
+
+    function tankStatus(pct) {
+      if (pct < 25) return { label: 'LOW', cls: 'border-red-500/50 bg-red-500/15 text-red-400', bar: 'bg-red-500' };
+      if (pct < 85) return { label: 'MEDIUM', cls: 'border-sky-500/50 bg-sky-500/15 text-sky-400', bar: 'bg-sky-400' };
+      return { label: 'FULL', cls: 'border-emerald-500/50 bg-emerald-500/15 text-emerald-400', bar: 'bg-emerald-400' };
+    }
+
+    function render() {
+      const active = state.demo;
+      el('clock-time').textContent = new Date().toLocaleTimeString([], { hour12: false });
+
+      // Mode buttons
+      ['wifi', 'ble', 'off'].forEach(k => {
+        const btn = el('mode-' + k);
+        const target = k === 'wifi' ? 'WIFI' : k === 'ble' ? 'BLUETOOTH' : 'DISCONNECTED';
+        btn.className = 'rounded-md px-2.5 py-1 font-medium transition ' +
+          (state.mode === target ? 'bg-sky-600 text-white' : 'text-[var(--muted-foreground)]');
+      });
+
+      el('btn-demo-toggle').textContent = 'Demo Mode: ' + (state.demo ? 'ON' : 'OFF');
+      el('demo-controls').classList.toggle('hidden', !state.demo);
+
+      if (!active) {
+        el('conn-label').textContent = 'HARDWARE OFFLINE';
+        el('conn-dot').className = 'h-2.5 w-2.5 rounded-full bg-slate-500';
+        el('oh-pct').textContent = '--%';
+        el('sump-pct').textContent = '--%';
+        el('oh-badge').textContent = 'OFFLINE';
+        el('sump-badge').textContent = 'OFFLINE';
+        el('oh-bar').style.width = '0%';
+        el('sump-bar').style.width = '0%';
+        el('oh-water-group').style.transform = 'translateY(190px)';
+        el('sump-water-group').style.transform = 'translateY(190px)';
+        el('val-voltage').textContent = '--.-';
+        el('val-current').textContent = '-.--';
+        el('motor-op-badge').textContent = 'OFFLINE';
+        el('flow-badge').textContent = 'PUMP OFFLINE';
+        el('pipe-line-1').classList.add('hidden');
+        el('pipe-line-2').classList.add('hidden');
+        el('oh-bubbles').classList.add('hidden');
+        return;
+      }
+
+      el('conn-label').textContent = 'DEMO SIMULATION';
+      el('conn-dot').className = 'h-2.5 w-2.5 rounded-full bg-amber-400';
+      el('last-rx').textContent = 'RX: ' + new Date().toLocaleTimeString([], { hour12: false });
+
+      // Tanks
+      const ohY = 26 + 162 - (state.overhead / 100) * 162;
+      const sumpY = 26 + 162 - (state.sump / 100) * 162;
+      el('oh-water-group').style.transform = `translateY(${ohY}px)`;
+      el('sump-water-group').style.transform = `translateY(${sumpY}px)`;
+      el('oh-pct').textContent = Math.round(state.overhead) + '%';
+      el('sump-pct').textContent = Math.round(state.sump) + '%';
+      el('oh-bar').style.width = state.overhead + '%';
+      el('sump-bar').style.width = state.sump + '%';
+      el('slider-oh').value = Math.round(state.overhead);
+      el('slider-sump').value = Math.round(state.sump);
+      el('lbl-oh').textContent = Math.round(state.overhead) + '%';
+      el('lbl-sump').textContent = Math.round(state.sump) + '%';
+
+      const ohSt = tankStatus(state.overhead);
+      const sumpSt = tankStatus(state.sump);
+      el('oh-badge').textContent = ohSt.label;
+      el('oh-badge').className = 'rounded border px-2 py-0.5 font-mono text-xs font-bold ' + ohSt.cls;
+      el('oh-bar').className = 'h-full transition-all duration-500 ' + ohSt.bar;
+      el('sump-badge').textContent = sumpSt.label;
+      el('sump-badge').className = 'rounded border px-2 py-0.5 font-mono text-xs font-bold ' + sumpSt.cls;
+      el('sump-bar').className = 'h-full transition-all duration-500 ' + sumpSt.bar;
+
+      // Motor & Flow
+      const flowing = state.motorRunning && !state.trip && state.powerOn;
+      el('pipe-line-1').classList.toggle('hidden', !flowing);
+      el('pipe-line-2').classList.toggle('hidden', !flowing);
+      el('oh-bubbles').classList.toggle('hidden', !flowing);
+      el('flow-badge').textContent = state.trip ? 'FLOW HALTED' : flowing ? 'PUMPING ACTIVE' : 'FLOW IDLE';
+
+      el('led-motor').className = 'h-3 w-3 shrink-0 rounded-full ' + (flowing ? 'bg-emerald-400 shadow-[0_0_10px_#10b981]' : 'bg-slate-600');
+      el('led-motor-txt').textContent = flowing ? 'RUNNING' : 'STOPPED';
+      el('led-power').className = 'h-3 w-3 shrink-0 rounded-full ' + (state.powerOn ? 'bg-emerald-400 shadow-[0_0_10px_#10b981]' : 'bg-red-500 shadow-[0_0_10px_#ef4444]');
+      el('led-power-txt').textContent = state.powerOn ? 'ON' : 'OFF';
+      el('led-trip').className = 'h-3 w-3 shrink-0 rounded-full ' + (state.trip ? 'bg-red-500 shadow-[0_0_10px_#ef4444] animate-pulse' : 'bg-slate-600');
+      el('led-trip-txt').textContent = state.trip ? 'FAULT' : 'CLEAR';
+
+      el('motor-op-badge').textContent = state.trip ? 'TRIPPED' : flowing ? 'RUNNING' : 'STOPPED';
+      el('motor-op-badge').className = 'rounded border px-2.5 py-0.5 font-mono text-xs font-bold ' +
+        (state.trip ? 'border-red-500/50 bg-red-500/15 text-red-400' : flowing ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-400' : 'border-sky-500/40 bg-sky-500/10 text-sky-400');
+
+      el('btn-motor-switch').textContent = flowing ? 'ON' : 'OFF';
+      el('btn-motor-switch').className = 'rounded-full border px-4 py-1.5 font-mono text-xs font-bold transition ' +
+        (flowing ? 'border-emerald-400 bg-emerald-500/25 text-emerald-300' : 'border-[var(--border)] bg-slate-800 text-slate-300');
+
+      el('trip-banner').classList.toggle('hidden', !state.trip);
+      el('trip-banner').classList.toggle('flex', state.trip);
+      el('trip-reason').textContent = state.tripReason;
+
+      el('manual-txt').textContent = state.manualMode ? 'MANUAL OVERRIDE' : 'AUTO INTERLOCK';
+      el('btn-manual').textContent = state.manualMode ? 'Switch to Auto' : 'Enable Manual';
+
+      // Electrical
+      el('val-voltage').textContent = state.voltage.toFixed(1);
+      el('bar-voltage').style.width = Math.min(100, (state.voltage / 300) * 100) + '%';
+      el('val-current').textContent = state.current.toFixed(2);
+      el('bar-current').style.width = Math.min(100, (state.current / 12) * 100) + '%';
+      el('supply-badge').textContent = !state.powerOn ? 'NO SUPPLY' : state.voltage < 195 ? 'LOW VOLT' : 'MAINS OK';
+      el('tile-supply').textContent = !state.powerOn ? 'LOSS' : state.voltage < 195 ? 'LOW' : 'NOMINAL';
+      el('tile-overload').textContent = state.overload ? 'OVERLOAD' : 'NORMAL';
+      el('tile-overload').className = 'mt-0.5 font-mono font-bold ' + (state.overload ? 'text-red-400' : 'text-emerald-400');
+      el('tile-trip').textContent = state.trip ? 'TRIPPED' : 'CLEAR';
+      el('tile-trip').className = 'mt-0.5 font-mono font-bold ' + (state.trip ? 'text-red-400' : 'text-emerald-400');
+    }
+
+    function startMotor() {
+      if (!state.demo) return;
+      if (state.trip) { logAlarm('CMD_ERR', 'Cannot start while TRIP active. Reset Trip first.', 'fault'); return; }
+      if (!state.powerOn) { logAlarm('CMD_ERR', 'No AC mains power supply.', 'fault'); return; }
+      if (state.sump < 25) {
+        state.motorRunning = false;
+        state.trip = true; state.tripReason = 'SUMP LOW / DRY-RUN TRIP (<25%)';
+        logAlarm('TRIP', state.tripReason, 'fault'); render(); return;
+      }
+      state.motorRunning = true;
+      logAlarm('CMD', 'Operator commanded MOTOR ON', 'info');
+      render();
+    }
+
+    function stopMotor() {
+      if (!state.demo) return;
+      state.motorRunning = false;
+      if (!state.manualMode && state.overhead <= 25) {
+        state.manualMode = true;
+        logAlarm('CMD', 'Operator stopped motor — switched to Manual Override', 'warning');
+      } else {
+        logAlarm('CMD', 'Operator commanded MOTOR OFF', 'info');
+      }
+      render();
+    }
+
+    function resetTrip() {
+      state.faultInjection = null;
+      state.trip = false;
+      state.tripReason = '';
+      state.overload = false;
+      state.powerOn = true;
+      state.voltage = 230.8;
+      state.current = 0;
+      logAlarm('RESET', 'Trip / fault condition cleared', 'success');
+      render();
+    }
+
+    el('btn-start').onclick = startMotor;
+    el('btn-stop').onclick = stopMotor;
+    el('btn-motor-switch').onclick = () => state.motorRunning ? stopMotor() : startMotor();
+    el('btn-reset-trip').onclick = resetTrip;
+    el('btn-clear-sim').onclick = resetTrip;
+    el('btn-manual').onclick = () => {
+      state.manualMode = !state.manualMode;
+      logAlarm('CMD', state.manualMode ? 'Manual Override ENABLED' : 'Auto Safety Interlock RESTORED', 'info');
+      render();
+    };
+    el('btn-demo-toggle').onclick = () => {
+      state.demo = !state.demo;
+      if (!state.demo) state.motorRunning = false;
+      logAlarm('DEMO', state.demo ? 'Demo Simulation Mode enabled' : 'Demo Simulation Mode disabled', state.demo ? 'warning' : 'info');
+      render();
+    };
+    el('btn-clear-log').onclick = () => { state.alarms = []; renderAlarms(); };
+    el('slider-oh').oninput = (e) => {
+      state.overhead = Number(e.target.value);
+      if (state.demo && !state.manualMode && state.powerOn && !state.trip) {
+        if (!state.motorRunning && state.overhead <= 25 && state.sump >= 25) {
+          state.motorRunning = true;
+          logAlarm('AUTO', `Overhead tank LOW (${state.overhead}%) — Pump auto-started`, 'success');
+        } else if (state.motorRunning && state.overhead >= 95) {
+          state.motorRunning = false;
+          logAlarm('AUTO', `Overhead tank FULL (${state.overhead}%) — Pump auto-stopped`, 'success');
+        }
+      }
+      render();
+    };
+    el('slider-sump').oninput = (e) => {
+      state.sump = Number(e.target.value);
+      if (state.demo && state.motorRunning && state.sump < 25) {
+        state.motorRunning = false;
+        state.trip = true;
+        state.tripReason = `SUMP LOW / DRY-RUN TRIP (${state.sump}% < 25%)`;
+        logAlarm('TRIP', state.tripReason, 'fault');
+      }
+      render();
+    };
+
+    document.querySelectorAll('.fault-btn').forEach(btn => {
+      btn.onclick = () => {
+        const f = btn.dataset.fault;
+        state.motorRunning = false;
+        state.trip = true;
+        if (f === 'OVERLOAD') {
+          state.overload = true; state.current = 10.6;
+          state.tripReason = 'SIMULATED OVERLOAD TRIP (10.6A >= 8.5A)';
+        } else if (f === 'DRY_RUN') {
+          state.sump = 10;
+          state.tripReason = 'SIMULATED SUMP DRY-RUN FAULT (10%)';
+        } else if (f === 'LOW_VOLTAGE') {
+          state.voltage = 168.0;
+          state.tripReason = 'SIMULATED UNDER-VOLTAGE TRIP (168.0V)';
+        } else if (f === 'POWER_LOSS') {
+          state.voltage = 0; state.powerOn = false;
+          state.tripReason = 'SIMULATED MAINS POWER LOSS';
+        }
+        logAlarm('TRIP', state.tripReason, 'fault');
+        render();
+      };
+    });
+
+    ['wifi', 'ble', 'off'].forEach(k => {
+      el('mode-' + k).onclick = () => {
+        state.mode = k === 'wifi' ? 'WIFI' : k === 'ble' ? 'BLUETOOTH' : 'DISCONNECTED';
+        logAlarm('CONN', `Connectivity selector set to ${state.mode} (Demo preview active)`, 'info');
+        render();
+      };
+    });
+
+    // Simulation tick
+    setInterval(() => {
+      if (state.demo) {
+        if (state.powerOn && state.voltage > 100) {
+          state.voltage = 230.5 + (Math.random() - 0.5) * 2.0;
+        }
+        if (!state.motorRunning && !state.manualMode && !state.trip && state.powerOn && state.voltage >= 195 && state.overhead <= 25 && state.sump >= 25) {
+          state.motorRunning = true;
+          logAlarm('AUTO', `Overhead tank LOW (${Math.round(state.overhead)}%) — Pump auto-started`, 'success');
+        }
+        if (state.motorRunning && !state.trip && state.powerOn) {
+          state.current = 4.85 + (Math.random() - 0.5) * 0.3;
+          state.overhead = Math.min(100, state.overhead + 2.2);
+          state.sump = Math.max(0, state.sump - 1.6);
+          if (state.sump < 25) {
+            state.motorRunning = false;
+            state.trip = true;
+            state.tripReason = 'SUMP LOW / DRY-RUN TRIP (<25%)';
+            logAlarm('TRIP', state.tripReason, 'fault');
+          } else if (!state.manualMode && state.overhead >= 95) {
+            state.motorRunning = false;
+            logAlarm('AUTO', 'Overhead tank FULL (>=95%) — Pump auto-stopped', 'success');
+          }
+        } else if (!state.overload) {
+          state.current = 0.0;
+          state.overhead = Math.max(5, state.overhead - 0.3);
+          state.sump = Math.min(92, state.sump + 0.2);
+        }
+      }
+      render();
+    }, 1000);
+
+    renderAlarms();
+    render();
+  </script>
+</body>
+</html>

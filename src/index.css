@@ -1,0 +1,107 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    background-color: #060a12;
+    color: #e2e8f0;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  }
+}
+
+/* Industrial SCADA background subtle grid */
+.scada-grid-bg {
+  background-color: #060a12;
+  background-image:
+    linear-gradient(to right, rgba(30, 41, 59, 0.25) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(30, 41, 59, 0.25) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* Water wave animations inside SVG tanks */
+@keyframes wave-slide {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes wave-slide-reverse {
+  0% {
+    transform: translateX(-50%);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+@keyframes pipe-flow {
+  0% {
+    stroke-dashoffset: 24;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes bubble-rise {
+  0% {
+    transform: translateY(0) scale(0.8);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translateY(-70px) scale(1.1);
+    opacity: 0;
+  }
+}
+
+.animate-wave-slow {
+  animation: wave-slide 5.5s linear infinite;
+}
+
+.animate-wave-fast {
+  animation: wave-slide-reverse 3.6s linear infinite;
+}
+
+.animate-pipe-flow {
+  stroke-dasharray: 6 6;
+  animation: pipe-flow 0.6s linear infinite;
+}
+
+.animate-bubble-1 {
+  animation: bubble-rise 2.4s ease-in infinite;
+}
+
+.animate-bubble-2 {
+  animation: bubble-rise 3.1s ease-in 0.8s infinite;
+}
+
+.animate-bubble-3 {
+  animation: bubble-rise 2.7s ease-in 1.5s infinite;
+}
+
+/* Custom SCADA thin scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #080e1a;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1e293b;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #334155;
+}
